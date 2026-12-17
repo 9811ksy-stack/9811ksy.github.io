@@ -1607,22 +1607,202 @@ const galleryLight={"0":"H4sIAAAAAAACA+y9L5vrOrb1G2AgICAgICAgIGBgEBBQoECBAgUWWGC
 
 </script>
 <script>
-// Afterlight · Stella. Original score for eight spaces, played by Web Audio.
-// No samples, network, microphone, or work on the audio graph before a gesture.
+// Sample the same mineral field as the wet glaze in shaders.js. Average
+// three contacts across a shoe instead of classifying a whole room as water.
+function shoeSurface(level,x,z,yaw){
+  if(level===0)return 'ash';
+  if(level===3)return 'library';
+  if(level===5)return 'glass';
+  if(level===6)return 'stone';
+  if(level===7)return 'marble';
+  const field=mineralMap(),fract=n=>n-Math.floor(n);
+  function sample(x,z,c){
+    return field[((Math.floor(x*1024)&1023)+1024*(Math.floor(z*1024)&1023))*4+c]/255;
+  }
+  function wet(a,b){
+    const r=sample(a*.234,b*.234,0),g=sample(a*.234,b*.234,1);
+    const u=sample(a*.082,b*.057,0),v=sample(a*.896+r*.006,b*.896+r*.006,0);
+    const tile=fract(52.982*fract(.06711056*Math.floor(a/.4)+.00583715*Math.floor(b/.4)));
+    return g*.47+u*.18+r*.23+v*.12+.08*(tile-.5);
+  }
+  const u=.088*Math.sin(yaw),v=.088*Math.cos(yaw);
+  const saturation=(wet(x-u,z+v)+wet(x,z)+wet(x+u,z-v))/3;
+  if(level===2)return saturation>.504?'water':'moss';
+  if(level===1&&Math.hypot(x,z)<3.43||saturation>.555)return 'water';
+  return level===4?'slate':'stone';
+}
+
+// Reusable mono foley, rendered at most once per variation. No network
+// requests, microphone, encoded sample downloads or DSP in the frame loop.
+function makeFoley(ac){
+  let seed=13861;
+  const random=()=>(seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
+  const {sin,cos,exp,PI,min,max,round}=Math,tau=PI*2,rate=Math.min(32000,ac.sampleRate);
+  const noise=()=>2*random()-1;
+  const cache=new Map();
+  function render(key,length,paint){
+    if(cache.has(key))return cache.get(key);
+    const audio=ac.createBuffer(1,Math.ceil(length*rate),rate),y=audio.getChannelData(0);
+    // A noise transient, a membrane mode or a chirped water droplet.
+    function partial(t,f,tauD,energy,sweep=0){
+      const start=round(t*rate),end=min(start+round(6*tauD*rate),y.length);
+      let p=0,a=energy;
+      const fall=exp(-1/(rate*tauD)),w=tau*f/rate;
+      for(let i=start;i<end;i++){
+        const dt=(i-start)/rate;
+        p+=w*(1+sweep*dt);
+        y[i]+=a*sin(p)*min(1,(i-start)/9);
+        a*=fall;
+      }
+    }
+    // Band-limited friction. A low resonance and two independently
+    // controlled edges distinguish leather, grit, paper and air.
+    function rub(t,d,lo,hi,amp,attack=.14){
+      const start=round(t*rate),len=round(d*rate),end=min(y.length,start+len);
+      const low=1-exp(-tau*lo/rate),high=1-exp(-tau*hi/rate);
+      let l=0,h=0;
+      for(let i=start;i<end;i++){
+        const q=(i-start)/len,n=noise();
+        h+=high*(n-h);l+=low*(n-l);
+        const env=q<attack?q/attack:(1-q)/(1-attack);
+        y[i]+=amp*(h-l)*env*env;
+      }
+    }
+    paint(partial,rub,y);
+    for(let i=0;i<y.length;i++)y[i]*=min(1,i/9,(y.length-1-i)/64);
+    cache.set(key,audio);return audio;
+  }
+  // Heel, weight transfer, toe and late particulate impacts are independent.
+  // Stiffness changes the resonant frequencies as well as the decay.
+  const materials={
+    ash:[.36,.27,98],stone:[.9,.72,119],moss:[.19,.17,84],water:[.62,.45,101],
+    library:[.66,.36,108],slate:[.95,.94,132],glass:[.83,.87,145],marble:[1,.68,153]
+  };
+  function sole(kind,n){
+    return render(kind+n,.59,(partial,rub)=>{
+      const [hard,grit,body]=materials[kind],pitch=.91+.18*random();
+      const heel=.018+.009*random(),toe=heel+.048+.044*random(),skid=.48+random()*.72;
+      // A little sliding contact precedes the heel. Roll onto the ball
+      // of the foot with less force and a broader, duller contact patch.
+      rub(.001,heel+.025,398,2400,.093*skid,.49);
+      for(const [t,force] of [[heel,1],[toe,.34+.21*random()]]){
+        const bed=force*(.52+.48*hard);
+        partial(t,body*.74*pitch,.033,.119*force,-2.87);
+        partial(t,body*1.21*pitch,.016,.082*bed,-2.8);
+        partial(t+.003,(276+hard*91)*pitch,.009,.072*bed,-2.1);
+        partial(t,873*pitch,.004,.043*hard*bed);
+        rub(t,.104,34,238,1.41*force,.097);
+        rub(t+.004,.043,165,1010,.41*bed,.069);
+        rub(t,.021,982,4750,.30*hard*bed,.07);
+        rub(t+.015,.033,490,2170,.064*grit*force);
+      }
+      const turn=toe+.01+random()*.047;
+      rub(turn,.117,236,954,.156*skid,.25);
+      rub(turn+.006,.098,965,3108,.079*grit*skid,.38);
+      for(let k=0;k<14;k++)rub(heel+.179*random()**1.5,.003+.007*random(),900,2090+random()*3600,grit*(.025+random()*.063));
+      if(kind==='ash'||kind==='moss'){
+        const ash=kind==='ash';
+        rub(.008,.18,410,ash?2800:1340,ash?.14:.084,.28);
+        rub(turn,.138,380,ash?3980:1510,ash?.092:.051,.36);
+        for(let k=0;k<(ash?63:22);k++)rub(.01+random()**1.6*.248,.003+.01*random(),536,1800+3300*random(),.043+.112*random());
+      }
+      if(kind==='water'){
+        rub(heel,.157,255,2700,.179,.28);
+        rub(turn,.146,1030,5280,.079,.3);
+        for(let k=0;k<41;k++){
+          const t=heel+.012+random()**1.56*.298;
+          partial(t,430+random()**2*2130,.004+random()*.011,(.011+.049*random())*(1-t*2.3),6+random()*16);
+        }
+      }
+      if(kind==='glass'||kind==='marble'||kind==='slate'){
+        const base=kind==='glass'?1435:kind==='marble'?847:592;
+        for(const [r,a] of [[1,.047],[1.62,.024],[2.32,.011]])partial(.009,base*r*pitch,.032/r,a*.7);
+      }
+      if(kind==='library')rub(turn,.179,703,3490,.044*skid,.43);
+    });
+  }
+  function breath(n){
+    return render('breath'+n,3.65,(partial,rub,y)=>{
+      const pause=1.32+.15*random();
+      rub(0,1.22,365,1930,.207,.55);
+      rub(.09,1.10,1590,4370,.033,.54);
+      rub(pause,2.04,136,1040,.36,.327);
+      rub(pause+.05,1.72,742,2790,.087,.35);
+      // Soft chest tone in the exhale, with minute variations in airflow.
+      let phase=0;
+      for(let i=0;i<y.length;i++){
+        const t=i/rate,q=t-pause;
+        phase+=tau*(133-18*q+3*sin(t*5)+1.7*noise())/rate;
+        y[i]*=.8+.09*sin(t*13+n)+.04*sin(t*28)+.053*sin(t*7.7+n);
+        if(q>0&&q<1.49)y[i]+=(.013*sin(phase)+.004*sin(2*phase)+.0029*sin(3*phase))*sin(PI*q/1.49)**2;
+      }
+    });
+  }
+  function detail(kind,n=0){
+    return render(kind+n,kind==='air'?6.4:1.27,(partial,rub,y)=>{
+      switch(kind){
+        case 'page':
+          rub(.01,.42,630,5600,.26,.47);rub(.18,.35,1130,8320,.28,.12);
+          rub(.28,.42,252,2600,.31,.46);rub(.457,.118,217,930,.48,.056);
+          for(let k=0;k<32;k++)rub(.06+random()*.47,.01+.022*random(),1130,6900,.137);
+          break;
+        case 'crack':
+          rub(0,.025,850,7500,.36,.045);
+          for(let k=0;k<14;k++)partial(.34*random()**2,1580+random()*5510,.011+.035*random(),.118*random());
+          break;
+        case 'drop':
+          partial(0,743+n*114,.021,.107,8);partial(.014,1700+n*61,.017,.069,4.2);
+          rub(.004,.068,430,4210,.175);rub(.029,.144,480,1462,.124);
+          break;
+        case 'pulse':
+          for(const [t,v] of [[.002,.24],[.151,.153]]){
+            partial(t,78,.049,v,-2.46);partial(t,148,.032,v*.25,-1.6);
+            rub(t,.146,32,323,v*1.76);
+          }
+          break;
+        case 'lock':
+          rub(0,.16,100,1190,1.13,.077);rub(.083,.28,432,6500,.224,.065);
+          partial(.026,307,.029,.131);partial(.08,766,.051,.119);partial(.084,1574,.033,.054);
+          break;
+        case 'hinge':
+          rub(.002,.88,34,366,1.23,.25);rub(.53,.35,51,1188,.64,.16);
+          for(let i=0;i<22;i++)partial(.03+i*.026,226+26*sin(i*.31)+random()*11,.028,.018+random()*.026);
+          partial(.578,71,.093,.134,-1.04);break;
+        case 'flag':
+          rub(.006,.39,219,1510,.62,.61);rub(.201,.53,376,2110,.27,.112);
+          rub(.26,.107,481,5190,.144,.13);break;
+        case 'embers':
+          for(let i=0;i<8;i++){
+            const t=random()*.69;
+            rub(t,.034,560,4200,.15);partial(t,610+random()*1720,.0044,.063);
+          }
+          break;
+        case 'air':{
+          let a=0,b=0;
+          for(let i=0;i<y.length;i++){
+            const t=i/rate,w=noise();a+=(w-a)*.027;b+=(w-b)*.153;
+            y[i]=(1.19*a+.17*b)*(.69+.18*sin(t*1.77+n)+.13*cos(t*4.21))*min(1,t*4,(y.length-1-i)*4/rate);
+          }
+        }
+      }
+    });
+  }
+  return {sole,breath,detail};
+}
+
+</script>
+<script>
+// PURGATORIO / 내일의 재. Audio time is independent of the animation frame rate.
 function createScore(){
   const Context=window.AudioContext||window.webkitAudioContext;
-  let ac,master,dry,echo,music,windFilter,windLevel,timer,sleepTimer;
-  let level=1,silent=false,disposed=false,running=false;
-  let nextBar=0,bar=0,leg=0,lastStep=-1,seed=7919;
+  let ac,master,dry,echo,hush,foley,windFilter,windLevel,timer,sleepTimer;
+  let level=-1,earned=0,silent=false,running=false,disposed=false,scene;
+  let leg=0,lastStep=-1,seed=7919;
   const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-  const {sin,cos,exp,pow,round,PI}=Math, tau=2*PI;
+  const {sin,cos,exp,pow,round,PI,min,max,abs,hypot}=Math,tau=2*PI;
   const hz=midi=>440*pow(2,(midi-69)/12);
-  const waves=new Map(),soles=[],splash=[];
-  const tuning=[
-    [0,1,3,5,7,8,10], [0,2,3,5,7,8,10], [0,1,3,5,7,9,10], [0,2,3,5,7,9,10],
-    [0,2,3,5,7,9,11], [0,2,4,5,7,9,10], [0,2,4,6,7,9,11], [0,2,4,5,7,9,11]
-  ];
-  const note=d=>50+12*Math.floor(d/7)+tuning[level][(d%7+7)%7];
+  const waves=new Map(),trail=[];
+  let listener={x:0,z:0,yaw:0},plan=null,nav=null;
   const gain=(dest,v=1)=>{
     const g=ac.createGain();g.gain.value=v;g.connect(dest);return g;
   };
@@ -1669,27 +1849,7 @@ function createScore(){
       }
     }
     const c=ac.createConvolver();c.normalize=false;c.buffer=ir;c.connect(master);
-    echo=gain(c,.81);
-  }
-  // Two drifting air channels under the organ, with an independent throat
-  // resonance that opens as the traveller reaches the roof.
-  function air(){
-    const b=buffer(4.3,2),sr=ac.sampleRate;
-    for(let k=0;k<2;k++){
-      const y=b.getChannelData(k);
-      let low=0,mid=0;
-      for(let i=0;i<y.length;i++){
-        const white=rand()*2-1;
-        low+=(white-low)*.034;mid+=(white-mid)*.17;
-        y[i]=(low*1.4+mid*.24)*Math.min(1,i/(.07*sr),(y.length-i)/(.08*sr));
-      }
-    }
-    windLevel=gain(dry,0);
-    windFilter=ac.createBiquadFilter();windFilter.type='bandpass';
-    windFilter.Q.value=.73;windFilter.connect(windLevel);
-    const lfo=ac.createOscillator();lfo.frequency.value=.081;
-    lfo.connect(gain(windFilter.frequency,51));lfo.start();
-    play(windFilter,ac.currentTime,b,1,true);
+    echo=gain(c,.0);
   }
   // Spectral envelopes of a stopped pipe, a soft bourdon and a choir.
   // Resonances are specified in Hz so the same vowel survives a pitch change.
@@ -1708,6 +1868,8 @@ function createScore(){
         for(const [center,width,g] of peaks)v+=g*exp(-.5*((f*i-center)/width)**2);
         v/=pow(i,.63);
       }else if(type==='bass')v=([0,.98,.53,.31,.068,.085,.022,.013][i]||0);
+      else if(type==='bow')v=([0,.88,.57,.23,.31,.124,.109,.053,.08,.048,.017,.027,.011][i]||0);
+      else if(type==='reed')v=([0,.89,.04,.36,.019,.112,.017,.057,.018,.024][i]||0);
       else v=([0,1,.18,.23,.042,.067,.013,.008,0,.01][i]||0);
       const phase=choir?rand()*tau:0;
       real[i]=v*sin(phase);imag[i]=v*cos(phase);
@@ -1716,12 +1878,12 @@ function createScore(){
   }
   function sing(bus,t,midi,duration,volume,pos,type){
     const choir=type==='u'||type==='a';
-    const attack=Math.min(duration*.56,choir?.68+rand()*.53:type==='bass'?.382:.093);
+    const attack=Math.min(duration*.56,choir?.68+rand()*.53:type==='bass'?.71:type==='bow'?.56:.189);
     const release=choir?2.02:type==='bass'?1.78:.91;
     const length=duration+release;
     const g=env(pan(bus,pos),t,attack,duration-attack,release,volume);
     const f=hz(midi),shape=voiceWave(midi,type);
-    const vibrato=choir?sine(null,t,length,4.52+rand()*.73):null;
+    const vibrato=choir||type==='bow'||type==='reed'?sine(null,t,length,4.52+rand()*.73):null;
     for(let i=0;i<(choir?2:1);i++){
       const o=ac.createOscillator();o.setPeriodicWave(shape);
       o.frequency.value=f;
@@ -1740,151 +1902,368 @@ function createScore(){
       sine(env(d,t,.006,.001,duration,v*amp),t,duration+.01,hz(midi)*ratio);
     }
   }
-  // Each line spans four slow beats. The chant returns in different modes
-  // over a falling bass, then in inversion before the final cadence.
-  const chants=[
-    [[7,1.5],[8,.5],[9,2]],[[11,2.5],[10,.5],[9,1]],[[8,1],[7,1],[6,1.5]],[[4,3.6]],
-    [[5,1.5],[7,1],[9,1.5]],[[10,2],[9,.75],[8,1.25]],[[7,3.4]],[[6,1.5],[4,1.9]],
-    [[11,2],[9,1],[8,1]],[[7,1.5],[5,1.5],[6,.5]],[[7,1.5],[8,.5],[10,2]],[[9,3.5]],
-    [[8,1],[9,1],[11,1],[12,1]],[[13,1.5],[12,.5],[11,2]],[[10,1],[9,1],[8,2]],[[7,3.7]]
+
+  function filter(bus,type,hz,q=.7){
+    const f=ac.createBiquadFilter();f.type=type;f.frequency.value=hz;f.Q.value=q;f.connect(bus);return f;
+  }
+  function sound(bus,t,b,amp,pos=0,rate=1){
+    return play(gain(pan(bus,pos),amp),t,b,rate);
+  }
+  function detail(kind,t,amp,pos=0,rate=1){
+    sound(scene.bus,t,foley.detail(kind,Math.floor(rand()*4)),amp,pos,rate);
+  }
+  function air(){
+    windLevel=gain(dry,0);
+    windFilter=filter(windLevel,'bandpass',183,.71);
+    for(const side of [-1,1]){
+      const f=filter(pan(windFilter,side*.66),'lowpass',821,.76);
+      const modulation=ac.createOscillator();modulation.frequency.value=.052+side*.013;
+      modulation.connect(gain(f.frequency,438));modulation.start();
+      play(f,ac.currentTime,foley.detail('air',side),side===1?.84:1.05,true);
+    }
+  }
+  // One struck note has quickly fading, slightly stretched upper partials.
+  // The glass voice uses non-integer modes with a longer, bowed attack.
+  function strike(bus,t,midi,v,pos,glass=false){
+    const dst=pan(bus,pos),f=hz(midi);
+    const partials=glass?[[1,1,4.1],[2.735,.14,2],[4.52,.047,1.2]]:
+        [[1,1,3.47],[2.001,.38,1.46],[3.006,.18,.97],[4.018,.074,.42],[6.062,.027,.23]];
+    for(const [ratio,a,tail] of partials){
+      const len=tail*(glass?1:Math.min(1.28,390/f+.35)),attack=glass?.168:.012;
+      const g=env(dst,t,attack,.025,len,v*a);
+      sine(g,t,len+attack+.04,f*ratio);
+      if(ratio===1)sine(gain(g,.38),t,len+attack+.04,f+.73);
+    }
+  }
+  // A single eight-bar passacaglia. A relic admits one more performer;
+  // below the roof only fragments are heard with long rests in between.
+  const lines=[
+    [0,4,8,9,11,12],[-3,0,4,7,9,11],[-5,-1,2,4,7,9],[-7,-3,0,4,5,7],
+    [-4,0,3,5,7,10],[-5,-1,2,5,7,9],[-3,1,4,6,8,11],[0,4,7,9,11,14]
   ];
-  const bass=[0,-2,-1,-3,-2,-4,0,-3,0,-2,-4,-5,-4,-2,-3,0];
-  function measure(t,j){
-    const turn=j%16,dt=[1.39,1.31,1.29,1.24,1.211,1.165,1.128,1.107][level];
-    const root=bass[turn],verse=Math.floor(j/16)%3;
-    const bus=music,span=4*dt;
-    const frame=level<2?'u':'a';
-    const p=level/7;
-    sing(bus,t,note(root-7),span,.065-p*.025,-.08,'bass');
-    sing(bus,t+.068,note(root+4),span-.075,.023-p*.007,.47,'u');
-    sing(bus,t+.12,note(root+7),span-.21,.017,-.43,frame);
-    if(level===0){
-      // A low semitone cluster gradually gives way to the open fifth above.
-      sing(bus,t,note(root+1),span*.64,.024,-.61,'u');
-      if(turn%2===0)bell(bus,t+.36,note(0),.038,-.48,7.8);
-    }else if(level>1||turn%2===0){
-      sing(bus,t+.23,note(root+2),span-.26,.020,.22,level>4?'a':'u');
+  const theme=[
+    [[0,7,1.5],[1.5,8,.5],[2,11,2.9]], [[.5,12,1],[1.5,11,1.5],[3,9,2.4]],
+    [[0,8,2],[2,7,1],[3,4,2.6]], [[1,5,1.4],[2.5,4,.5],[3,2,2.2]],
+    [[0,3,1],[1,7,1],[2,10,2],[4,9,1.45]], [[0,8,1.5],[1.5,7,1.5],[3,5,2.36]],
+    [[0,4,1.5],[1.5,6,1],[2.5,8,.5],[3,11,2.8]], [[0,9,1.35],[1.5,8,1.5],[3,7,2.83]]
+  ];
+  function phrase(t,j){
+    const top=level===7,step=top?.508:.663,L=lines[j%8],len=step*6;
+    if(!earned||level===3)return len;
+    const dst=scene.music;
+    const scale=level<4?[0,2,3,5,7,8,10]:level<7?[0,2,3,5,7,9,10]:[0,2,4,5,7,9,11];
+    const note=d=>50+12*Math.floor(d/7)+scale[(d%7+7)%7];
+    // Leave space for page turns, the delayed echo of the player and the tower.
+    if(!top&&j%8>=[1,2,3,0,2,4,5][level])return len;
+    if(earned>=1)sing(dst,t,note(L[0]-7),len*.89,.037,-.12,'bass');
+    if(earned>=2)for(const [offset,d,duration] of theme[j%8]){
+      if(!top&&offset>2)continue;
+      strike(dst,t+step*offset,note(d),.021+duration*.008,-.29);
     }
-    let offset=0;
-    for(const [d,beats] of chants[turn]){
-      const pitch=note(d),start=t+offset*dt;
-      if(level>0||offset===0){
-        sing(bus,start,pitch,dt*beats*.94,.04+p*.009,-.14,'pipe');
-        if(level>=5)sing(bus,start+.034,pitch+12,dt*beats*.82,.012+.005*(level-5),-.49,'pipe');
-        if((level>=3||verse===1)&&beats>=1.4)
-          sing(bus,start+.082,pitch,dt*beats*.88,.016,.27,level>4?'a':'u');
-      }
-      if(offset===0&&((turn+verse)%4===0||level===7&&turn%2===0)){
-        bell(bus,start+.013,pitch+(level<2?-12:12),.023+p*.016,.42,5.1);
-      }
-      offset+=beats;
-    }
-    if(level>3){
-      const harp=[7,11,14,16,18,16,14,11];
-      for(let i=0;i<8;i++){
-        if(i%2&&level<6||rand()<.15)continue;
-        const m=note(root+harp[(i+(verse===2?2:0))%8]);
-        const start=t+i*dt*.5+.018*rand();
-        const pluck=env(pan(bus,.54*sin(i*.77)),start,.021,.01,1.02,.012+.012*p);
-        sine(pluck,start,1.09,hz(m));
-        sine(gain(pluck,.19),start,.67,hz(m)*2.001);
+    if(earned>=3)sing(dst,t+.106,note(L[1]-7),len*.91,.023,.31,'bow');
+    if(earned>=4&&level!==4)sing(dst,t+step*2,note(L[2]),len*.53,.013,.46,'reed');
+    if(earned>=5&&level!==4&&j%4===0)bell(dst,t+.043,note(0),.032,-.44,8.2);
+    if(earned>=6)for(const [k,d] of [[0,L[3]],[2.5,L[4]],[4,L[5]]])
+      strike(dst,t+k*step,note(d+7),k===0?.013:.008,.54-k*.23,true);
+    if(earned>=7){
+      sing(dst,t,note(L[3]),len*.86,.022,-.55,'u');
+      sing(dst,t+.16,note(L[4]),len*.77,.014,.51,'a');
+      if(top)for(const [start,d,duration] of theme[j%8]){
+        if(duration>1)sing(dst,t+start*step,note(d),duration*step,.015,.09,'a');
       }
     }
-    return span;
+    return len;
   }
-  function tick(){
-    if(disposed||!ac||!running||silent||document.hidden)return;
-    const now=ac.currentTime;
-    if(nextBar<now-.1)nextBar=now+.025;
-    while(nextBar<now+2.4)nextBar+=measure(nextBar,bar++);
-  }
-  // Cache four slightly different sole and gravel samples. The heel and toe
-  // impacts have independent resonant bodies and a softer trailing scuff.
-  function surface(wet){
-    const b=buffer(.52),y=b.getChannelData(0),sr=ac.sampleRate;
-    let lp=0,slow=0,last=0,phase=0;
-    const toe=.063+.029*rand(),f=72+rand()*28;
-    for(let i=0;i<y.length;i++){
-      const t=i/sr,n=rand()*2-1;
-      lp+=(n-lp)*.27;slow+=(lp-slow)*.071;
-      const thump=exp(-30*t)*Math.min(1,t/.0025);
-      const roll=t<toe?0:.66*exp(-24*(t-toe))*Math.min(1,(t-toe)*161);
-      const drag=exp(-199*(t-.124)**2)*exp(-4*t);
-      phase+=tau*(f+94*exp(-t*63))/sr;
-      y[i]=(thump+roll)*(.39*sin(phase)+1.18*slow+.21*lp+.017*(n-last))+
-        .128*drag*lp+.012*exp(-18*t)*n;
-      last=n;
-      if(wet)y[i]*=.73;
+  // The same partials, nominal pitch and envelope are used at the shut
+  // staircase and when the clapper is returned, heard at different ranges.
+  function toll(t,distant){
+    const bus=distant?filter(scene.bus,'lowpass',1090):scene.bus;
+    const v=distant?.044:.089;
+    bell(bus,t,50,v,-.26,10.2);bell(bus,t+.003,50.06,v*.43,.32,9.8);
+    // Crown and lip modes sit above the low strike, with a slow beat
+    // in the nominal as the slightly asymmetric casting vibrates.
+    for(const [f,a,d] of [[292.7,.34,8.1],[294.4,.21,7.8],[438,.25,5.7],
+        [651,.21,4.9],[863,.16,4.1],[1097,.12,3.23],[1523,.066,2.1],[2274,.037,1.25]]){
+      sine(env(bus,t,.004,.06,d,v*a),t,d+.08,f);
     }
-    for(let i=0;i<(wet?38:23);i++){
-      const start=round(sr*(.01+.269*rand()**2)),len=wet?.032:.008;
-      const impact=wet?540+2770*rand():1450+4750*rand();
-      const amp=(wet?.074:.043)*rand()*(1-start/sr*2.9);
-      for(let j=0;j<sr*len;j++){
-        const t=j/sr;
-        y[start+j]+=amp*exp(-5*t/len)*(wet?sin(tau*impact*t*(1+16*t))+.47*(rand()*2-1):rand()*2-1);
-      }
-    }
-    return b;
+    sine(env(bus,t,.014,.08,6.1,v*.45),t,6.2,54.9);
+    scene.lastToll=t;
   }
-  function step(wet,fast){
-    if(!running||silent||!ac||document.hidden||ac.state==='suspended')return;
-    const t=ac.currentTime+.004;
-    if(t-lastStep<.115)return;
-    lastStep=t;
-    const side=leg++%2?-1:1;
-    const vol=(fast?.228:.174)*(.84+.24*rand());
-    const sample=(wet?splash:soles)[(leg%2)*2+(rand()>.5?1:0)];
-    play(gain(pan(dry,side*.205),vol),t,sample,.887+rand()*.209+(fast?.08:0));
+  function finish(t){
+    // Apply the blackout *after* reverb and the compressor so no tail leaks.
+    const g=hush.gain;
+    g.cancelScheduledValues(t);g.setValueAtTime(1,t);
+    g.linearRampToValueAtTime(0,t+.012);
+    const dawn=t+2.012;
+    g.setValueAtTime(0,dawn);g.linearRampToValueAtTime(1,dawn+.17);
+    scene.music.gain.setTargetAtTime(0,t,.022);
+    scene.music=gain(scene.bus,.92);
+    scene.bar=0;scene.next=dawn+.06;scene.hold=dawn;
+    for(const [i,m] of [62,69,74,78,81,86,90].entries())
+      strike(scene.bus,dawn+.053+i*.156,m,.034-i*.0025,.73*sin(i*1.7),true);
   }
   function cue(kind){
-    if(!running||silent||!ac||document.hidden)return;
-    const t=ac.currentTime+.018;
-    if(kind==='find'||kind==='finish'){
-      const end=kind==='finish';
-      (end?[0,4,7,9,11,14]:[7,11,14]).forEach((d,i)=>{
-        bell(dry,t+i*(end?.355:.17),note(d)+12,.081-i*.005,(i%2?.38:-.38),end?6.5:3.7);
-      });
-    }else if(kind==='locked'||kind==='door'){
-      const shut=kind==='locked';
-      for(const delay of [0,.086,shut?.27:.63]){
-        play(gain(dry,shut?.104:.13),t+delay,soles[1],shut?1.46:.51);
-        bell(dry,t+delay,shut?81:51,.056,.12,.71);
+    if(kind==='find')earned=min(7,earned+1);
+    if(kind==='finish')earned=7;
+    if(!running||!scene)return;
+    const t=ac.currentTime+.013;
+    if(kind==='finish'){finish(t);return}
+    if(kind==='find'){
+      scene.next=t+1.43;scene.bar=0;
+      if(level===0){
+        detail('embers',t,.66,.18);
+        sing(scene.bus,t+.07,50,2.2,.041,0,'bass');
       }
-      if(!shut){
-        sine(env(dry,t,.05,.34,.62,.109),t,1.11,116,31);
-        for(let i=0;i<10;i++){
-          const u=t+.058*i;
-          sine(env(dry,u,.014,.016,.081,.026),u,.126,340-17*i,248-12*i);
+      if(level===1){
+        strike(scene.bus,t,69,.041,-.2);strike(scene.bus,t+.28,74,.043,.29);
+        sound(scene.bus,t+.11,foley.breath(1),.144,.22,.73);
+      }
+      if(level===2){
+        detail('drop',t,.403,.26);sing(scene.bus,t+.13,62,1.8,.032,-.21,'bow');
+      }
+      if(level===3){
+        detail('page',t,.294,.44);detail('page',t+.38,.202,-.52,.82);
+        sing(scene.bus,t+.54,57,.85,.009,-.13,'reed');
+      }
+      if(level===4)toll(t,false);
+      if(level===5)for(let j=0;j<3;j++)strike(scene.bus,t+.16*j,[74,81,89][j],.035,.54-j*.53,true);
+      if(level===6)sing(scene.bus,t,66,2.7,.04,.23,'u');
+    }
+    if(kind==='locked'){
+      detail('lock',t,.257,.08);
+      if(level===4&&t-scene.lastToll>4.5)toll(t+.31,true);
+    }
+    if(kind==='door'&&level>0&&level!==7)detail('hinge',t,level===3?.063:.158,-.12,.95);
+  }
+
+
+  // A spatial replay reuses the exact source buffer, rate, side and time of
+  // each footfall. AudioContext schedules the second touch 30 seconds out.
+  // Animation and timers only steer its position and wall occlusion.
+  function follow(event,now){
+    const {x,z,yaw}=listener,dx=event.x-x,dz=event.z-z;
+    const distance=hypot(dx,dz),other=level!==event.level;
+    let blocked=other;
+    if(!blocked&&nav&&distance>1.5){
+      const n=Math.ceil(distance/.42);
+      for(let i=1;i<n;i++){
+        const a=x+dx*i/n,b=z+dz*i/n;
+        const [u,v]=nav.project(a,b);
+        if(abs(a-u)+abs(b-v)>.08){blocked=true;break}
+      }
+    }
+    const p=(cos(yaw)*dx+sin(yaw)*dz)/max(.08,distance);
+    const back=sin(yaw)*dx-cos(yaw)*dz<0;
+    const near=1/(1+distance*.076);
+    const strength=(.28+.57*near)*(blocked?.76:1)*(1+.085*min(4,scene.turns));
+    if(event.pan.pan)event.pan.pan.setTargetAtTime(.78*p+.106*event.side,now,.034);
+    event.filter.frequency.setTargetAtTime(blocked?906:back?1830:3800,now,.043);
+    event.amplitude.gain.setTargetAtTime(strength,now,.03);
+  }
+  function clearTrail(){
+    for(const e of trail){e.src.stop();e.src.disconnect()}
+    trail.length=0;
+  }
+  function step(x,z,yaw,speed,crouch){
+    if(!running||!scene||silent||document.hidden||ac.state==='suspended')return;
+    const t=ac.currentTime+.009;
+    if(t-lastStep<.105||t<scene.hold)return;
+    lastStep=t;
+    const side=leg++%2?-1:1,fast=speed>2.25;
+    const px=x+.102*side*cos(yaw),pz=z+.102*side*sin(yaw);
+    const kind=shoeSurface(level,px,pz,yaw);
+    const amp=(fast?.314:crouch?.094:.227)*(.91+.17*rand())*(kind==='moss'?.82:1);
+    const rate=.91+.143*rand()+(fast?.102:crouch?-.095:0);
+    let variant=Math.floor(rand()*3);
+    if(variant===scene.previous[side])variant=(variant+1)%3;
+    scene.previous[side]=variant;
+    const sample=foley.sole(kind,variant+(side>0?3:0));
+    sound(scene.bus,t,sample,amp,.17*side,rate);
+    scene.lastMove=t;scene.effort=min(1,scene.effort+(fast?.18:.029));
+    scene.second=t+10;
+    if(level>=1&&level<=4){
+      const amplitude=gain(dry,.47),p=pan(amplitude,side*.56),f=filter(p,'lowpass',1550);
+      const src=sound(f,t+30,sample,amp,0,rate);
+      trail.push({level,x:px,z:pz,side,due:t+30,src,filter:f,amplitude,pan:p});
+    }
+    if(level===3&&fast&&t-scene.lastPaper>.69){
+      detail('page',t+.096,.34,side*.57,.93+.31*rand());scene.lastPaper=t;
+    }
+    if(level===5){
+      if(fast&&t-scene.lastCrack>.6){detail('crack',t+.065,.245,side*.52);scene.lastCrack=t}
+      else if(!fast&&leg%3===1)strike(scene.bus,t+.026,[81,86,88,93,90][leg%5],.008,side*.62,true);
+    }
+  }
+  function place(dx,dz){
+    return (cos(listener.yaw)*dx+sin(listener.yaw)*dz)/max(.01,hypot(dx,dz));
+  }
+  function update(x,z,yaw,moving,goal){
+    listener={x,z,yaw};
+    if(!running||!scene||silent||document.hidden||ac.state==='suspended')return;
+    const s=scene,now=ac.currentTime;
+    if(moving){s.lastMove=now;s.second=now+10}
+    const delta=Math.atan2(sin(yaw-s.heading),cos(yaw-s.heading));
+    if(abs(delta)>2.52){s.turns++;s.heading=yaw}
+    if(level===4){
+      const bx=4.4*round(x/4.4),bz=4.4*round(z/4.4);
+      if(!s.bell&&hypot(x-bx,z-bz)<1.01)s.bell={x:bx,z:bz,enter:now};
+      const b=s.bell;
+      if(b&&hypot(x-b.x,z-b.z)>1.48){
+        if(now-b.enter>.5&&now-s.lastToll>11)toll(now+.48,true);
+        s.bell=null;
+      }
+      if(!s.warned&&plan?.up&&hypot(x-plan.up[0],z-plan.up[1])<3.26){
+        s.warned=true;
+        if(now-s.lastToll>2)toll(now+.24,true);
+      }
+    }
+    if(level===5&&nav&&now>s.sense){
+      // The pulse accelerates when looking into a blind glass partition.
+      s.sense=now+.12;s.blocked=0;
+      for(let d=.38;d<3.3;d+=.32){
+        const a=x+sin(yaw)*d,b=z-cos(yaw)*d,[u,v]=nav.project(a,b);
+        if(hypot(a-u,b-v)>.06){s.blocked=1-d/3.4;break}
+      }
+    }
+    if(level===6&&nav&&goal){
+      // Reuse the validated route instead of aiming through a wall. Replan
+      // only on a substantial deviation or when the objective changes.
+      if(now>s.sense||goal!==s.goal){
+        s.sense=now+.42;
+        let idx=-1,nearest=1.32;
+        if(goal===s.goal)for(let i=0;i<s.path.length;i++){
+          const d=hypot(x-s.path[i][0],z-s.path[i][1]);if(d<nearest){nearest=d;idx=i}
         }
+        if(idx<0){s.goal=goal;s.path=nav.route(x,z,goal);idx=0}
+        s.ahead=s.path[min(s.path.length-1,idx+10)]||goal;
+      }
+    }
+    if(level===2&&now>s.sense){
+      // An acoustic glimpse of the city at the midpoint of a window bay.
+      s.sense=now+.15;
+      const atWindow=abs(x)>9.39&&sin(yaw)*Math.sign(x)>.81||abs(z)>13.95&&-cos(yaw)*Math.sign(z)>.81&&abs(x)>2.2;
+      if(!atWindow||moving)s.window=null;
+      else if(!s.window)s.window=now;
+      else if(now-s.window>=3&&!s.heardCity){
+        s.heardCity=true;
+        const city=gain(s.bus,.0);
+        city.gain.linearRampToValueAtTime(.21,now+1.2);
+        city.gain.setValueAtTime(.21,now+9.96);city.gain.linearRampToValueAtTime(0,now+10);
+        for(let j=0;j<9;j++){
+          const t=now+.17+j*1.21;
+          strike(city,t,[62,64,69,74,73,69,66,64,62][j],.059,.75*sin(j),true);
+          if(j%3===0)sing(city,t,50+j,3.3,.064,.28,'u');
+        }
+        detail('crack',now+10,.27,.32,.81);
       }
     }
   }
+  function tick(){
+    if(!running||silent||!scene||document.hidden||ac.state==='suspended')return;
+    const now=ac.currentTime,s=scene;
+    for(let i=trail.length-1;i>=0;i--){
+      const event=trail[i];
+      if(now>event.due+.86)trail.splice(i,1);
+      else if(event.due-now<.32)follow(event,now);
+    }
+    if(now<s.hold)return;
+    const t=now+.02;
+    s.effort*=exp(-.20*(now-s.updated));s.updated=now;
+    if(now>s.breath){
+      const factor=1+.31*s.effort,rest=now-s.lastMove>.41;
+      const amp=(level===3?.056:level===7?.041:.115)*(rest?1:.57)*(1+s.effort*1.41);
+      sound(s.bus,t,foley.breath(s.cycle++%3),amp,.04,factor);
+      s.breath=now+(3.69+rand()*.41)/factor;
+    }
+    if(level>=1&&level<=4&&now>=s.second){
+      // The second breath is intentionally late and slightly off-centre.
+      sound(filter(s.bus,'lowpass',1750),t,foley.breath(3),level===3?.146:.167,-.67,.91);
+      s.second=now+4.62;
+    }
+    if(now>s.detail){
+      const p=rand()*1.54-.77;
+      if(level===0||level===1)detail('embers',t,level===0?.27:.15,p);
+      if(level===1&&s.cycle%2===0)bell(s.bus,t,50,.012,p,7);
+      if(level===2||level===4)detail('drop',t,level===2?.22:.135,p,.78+.35*rand());
+      if(level===3)detail('page',t,.119,p*1.15,.81+rand()*.35);
+      if(level===6)detail('flag',t,.128,p,.68+.38*rand());
+      s.detail=now+[4,9,2,6,4,8,3,9][level]*(.84+rand()*.7);
+    }
+    if(level===5&&now>=s.pulse){
+      detail('pulse',t,.109+s.blocked*.264,.034,1+s.blocked*.13);
+      s.pulse=now+1.16-.669*s.blocked;
+    }
+    if(level===6&&now>s.gust){
+      // On the spire, a gust falls away just before the next group of
+      // footsteps so the direction cue stays audible on small speakers.
+      const cycle=4.35+rand()*.82;
+      windLevel.gain.setTargetAtTime(.10,now,.31);
+      windLevel.gain.setTargetAtTime(.342,now+2.69,.52);
+      s.gust=now+cycle;s.guide=now+.72;s.guideLeg=0;
+    }
+    if(level===6&&s.ahead&&now>=s.guide&&s.guideLeg<4){
+      const dx=s.ahead[0]-listener.x,dz=s.ahead[1]-listener.z;
+      if(hypot(dx,dz)>1.1){
+        const bearing=place(dx,dz);
+        const side=(s.guideLeg%2?-.06:.06);
+        sound(filter(s.bus,'lowpass',2470),t,foley.sole('slate',s.guideLeg++),.158,.85*bearing+side,1.14);
+        s.guide=now+.459+rand()*.069;
+      }else s.guide=now+.71;
+    }
+    if(s.next<now-.065)s.next=t;
+    while(s.next<now+.32)s.next+=phrase(s.next,s.bar++);
+  }
+
+
   function room(){
     const t=ac.currentTime;
-    if(music){
-      music.gain.cancelScheduledValues(t);
-      music.gain.setTargetAtTime(0,t,.26);
+    if(scene){
+      scene.bus.gain.cancelScheduledValues(t);
+      scene.bus.gain.setTargetAtTime(0,t,.083);scene=null;
     }
-    music=gain(dry,0);music.gain.setTargetAtTime(.87,t,.39);
-    echo.gain.setTargetAtTime([.71,.98,.85,.9,.74,.82,.62,.5][level],t,.59);
-    windLevel.gain.setTargetAtTime([.23,.065,.107,.08,.05,.042,.078,.121][level],t,.45);
-    windFilter.frequency.setTargetAtTime([142,355,207,321,419,501,646,743][level],t,.53);
-    bar=0;nextBar=t+.054;tick();
+    if(level<1||level>=5)clearTrail();
+    hush.gain.cancelScheduledValues(t);hush.gain.setTargetAtTime(1,t,.035);
+    windLevel.gain.cancelScheduledValues(t);
+    windLevel.gain.setTargetAtTime(level<0?0:[.032,.053,.072,.003,.193,.026,.328,.073][level],t,.44);
+    if(level<0)return;
+    windFilter.frequency.setTargetAtTime([139,176,521,192,233,512,382,665][level],t,.68);
+    echo.gain.setTargetAtTime([.65,1.17,.71,.32,.93,.87,.46,.63][level],t,.32);
+    const bus=gain(dry,0);
+    bus.gain.setTargetAtTime(1,t,.108);
+    scene={bus,music:gain(bus,[.37,.38,.41,0,.21,.49,.57,.92][level]),
+      next:t+.19,bar:0,hold:0,updated:t,cycle:0,breath:t+.075,second:t+10,lastMove:t,
+      effort:0,detail:t+1.89,pulse:t+.64,lastPaper:-1,lastCrack:-1,blocked:0,sense:-1,
+      goal:null,path:[],gust:t+.59,guide:t+1.31,guideLeg:0,previous:{},turns:0,heading:listener.yaw,lastToll:-99};
+    if(level===0){
+      // Close breath first. The distant bell emerges above the listener.
+      bell(filter(bus,'lowpass',768),t+4.32,50,.019,-.34,8.75);
+    }
+    if(level<3){
+      const motor=filter(bus,'lowpass',170);
+      for(const [f,v] of [[48.7,.005],[97.4,.004],[98.2,.003]]){
+        const o=ac.createOscillator();o.frequency.value=f;
+        o.connect(gain(motor,v));o.start(t);scene.motors??=[];scene.motors.push(o);
+      }
+    }
+    tick();
   }
-  function floor(index){
-    if(index===level||!Number.isInteger(index)||index<0||index>7)return;
-    level=index;if(ac&&running)room();
+  function floor(index,layers,p,n,pose){
+    if(!Number.isInteger(index)||index< -1||index>7)return;
+    if(scene?.motors)for(const o of scene.motors)o.stop(ac.currentTime+.62);
+    level=index;plan=p;nav=n;
+    earned=max(0,min(7,layers??index));
+    if(pose)listener={x:pose[0],z:pose[1],yaw:pose[2]};
+    if(running)room();
   }
   function visibility(){
     if(!ac||disposed||!running)return;
     clearTimeout(sleepTimer);
     const off=silent||document.hidden;
-    master.gain.setTargetAtTime(off?0:1.57,ac.currentTime,.041);
+    master.gain.setTargetAtTime(off?0:1.83,ac.currentTime,.028);
     if(off){
       sleepTimer=setTimeout(()=>{
         if(ac&&(silent||document.hidden)&&!disposed)ac.suspend().catch(()=>{});
-      },184);
+      },160);
     }else{
       if(ac.state!=='running')ac.resume().catch(()=>{});
       tick();
@@ -1892,8 +2271,8 @@ function createScore(){
   }
   function mute(value){
     silent=!!value;
-    visibility();
-    if(!silent)unlock();
+    if(silent)clearTrail();
+    visibility();if(!silent)unlock();
   }
   function unlock(){
     if(!Context||disposed||silent||document.hidden)return;
@@ -1904,26 +2283,24 @@ function createScore(){
       }
       ac=new Context();
       const lim=ac.createDynamicsCompressor();
-      lim.threshold.value=-11;lim.knee.value=7;lim.ratio.value=4;
-      lim.attack.value=.003;lim.release.value=.27;
-      lim.connect(ac.destination);master=gain(lim,0);
-      vault();dry=gain(master,.83);dry.connect(echo);air();
-      for(let i=0;i<4;i++){soles.push(surface(false));splash.push(surface(true))}
+      lim.threshold.value=-10;lim.knee.value=6;lim.ratio.value=5;
+      lim.attack.value=.003;lim.release.value=.24;
+      hush=gain(ac.destination,1);lim.connect(hush);master=gain(lim,0);
+      foley=makeFoley(ac);vault();dry=gain(master,.84);dry.connect(echo);air();
       running=true;room();
       document.addEventListener('visibilitychange',visibility);
-      timer=setInterval(tick,376);visibility();
+      timer=setInterval(tick,86);visibility();
     }catch(error){
       console.warn('Audio unavailable',error);destroy();
     }
   }
   function destroy(){
-    disposed=true;running=false;
-    clearInterval(timer);clearTimeout(sleepTimer);
+    disposed=true;running=false;clearInterval(timer);clearTimeout(sleepTimer);
     document.removeEventListener('visibilitychange',visibility);
     if(ac&&ac.close)ac.close().catch(()=>{});
     ac=null;
   }
-  return {unlock,mute,floor,step,cue,destroy};
+  return {unlock,mute,floor,step,update,cue,destroy};
 }
 
 </script>
@@ -1952,7 +2329,9 @@ function pilgrimage(params,teleport,stop){
   }
   function arrive(p,n,pose){
     plan=p;nav=n;[x,z,yaw]=pose;
-    score.floor(plan.level);hudText();
+    // A free visit previews the instruments earned on the way to this floor.
+    const layers=quest?found.size:plan.level+Number(found.has(plan.level));
+    score.floor(intro?-1:plan.level,layers,plan,nav,pose);hudText();
   }
   function close(){if(map.open)map.close();stop()}
   async function travel(index,back=false,pose=null){
@@ -2011,9 +2390,10 @@ function pilgrimage(params,teleport,stop){
     if(document.pointerLockElement)document.exitPointerLock();
     stop();paintMap();map.showModal();
   }
-  function update(X,Z,Y){
+  function update(X,Z,Y,moving=false){
     x=X;z=Z;yaw=Y;
     if(pause())return;
+    score.update(x,z,yaw,moving,aim());
     const closeTo=(p,d)=>p&&Math.hypot(x-p[0],z-p[1])<d;
     const i=plan.level;
     const choice=!found.has(i)&&closeTo(plan.relic,1.94)?'relic':closeTo(plan.up,2.7)?'up':closeTo(plan.down,2.7)?'down':null;
@@ -2026,12 +2406,13 @@ function pilgrimage(params,teleport,stop){
     const i=plan.level;
     if(near==='relic'){
       found.add(i);hudText();
+      score.cue(i===7?'finish':'find');
       if(i===7&&quest){
-        score.cue('finish');stop();
+        stop();
         if(document.pointerLockElement)document.exitPointerLock();
         $('finish').showModal();
       }else{
-        score.cue('find');message(cantos[i][2]+(quest?'  ·  위층 문이 열렸습니다':'  ·  빛이 깨어났습니다'));
+        message(cantos[i][2]+(quest?'  ·  위층 문이 열렸습니다':'  ·  빛이 깨어났습니다'));
       }
     }else if(near==='up'&&quest&&!found.has(i)){
       score.cue('locked');message(cantos[i][2]+' 필요  ·  지도에서 경로 확인');
@@ -2041,7 +2422,7 @@ function pilgrimage(params,teleport,stop){
     if(busy)return;
     intro=false;quest=pilgrim;found.clear();close();
     if(quest)travel(0);
-    else{hudText();message('지도에서 원하는 층을 선택하세요')}
+    else{arrive(plan,nav,[x,z,yaw]);message('지도에서 원하는 층을 선택하세요')}
   }
   function sound(){
     muted=!muted;score.mute(muted);$('sound').setAttribute('aria-pressed',!muted);
@@ -3536,7 +3917,9 @@ const bakedLight="H4sIAAAAAAACA7S89ZMkSZImWlVZkEzBHhHOjGbuRs4QmFTQXc08zTTTUM043V
 </script>
 <script>
 // Periodic multi-scale mineral noise, broad moisture fields, pores and grit.
+let mineralPixels;
 function mineralMap(){
+  if(mineralPixels)return mineralPixels;
   const size=1024, n=size*size, data=new Uint8Array(4*n);
   let r=randomStream(1921),fields=new Float32Array(n);
   for(let channel=0;channel<3;channel++){
@@ -3558,6 +3941,7 @@ function mineralMap(){
     for(let i=0;i<n;i++)data[4*i+channel]=Math.min(255,Math.max(0,128+fields[i]*(channel===2?112:149)));
   }
   for(let i=3;i<data.length;i+=4)data[i]=r()*256;
+  mineralPixels=data;
   return data;
 }
 
@@ -5189,7 +5573,7 @@ async function start(){
     if(e.code.startsWith('Arrow'))e.preventDefault();
     if(e.repeat)return;
     keys.add(e.code);
-    if(e.code==='KeyR'){[x,z,yaw,pitch]=spawnPoint(plan);setCrouch(false);velocity=[0,0];sway=0;look=0}
+    if(e.code==='KeyR'){[x,z,yaw,pitch]=spawnPoint(plan);setCrouch(false);velocity=[0,0];sway=0;look=0;stride=0;phase=0}
     if(e.code==='KeyC')setCrouch(!crouch);
     if(e.code==='KeyF')$('expand').click();
     if(e.code==='KeyV')hud.classList.toggle('hidden');
@@ -5214,21 +5598,23 @@ async function start(){
       velocity[0]+=(rate*(cos(yaw)*strafe+sin(yaw)*advance)-velocity[0])*blend;
       velocity[1]+=(rate*(sin(yaw)*strafe-cos(yaw)*advance)-velocity[1])*blend;
       const speed=hypot(...velocity);
+      let walking=false;
       if(speed>.015){
         const oldX=x,oldZ=z;
         for(let j=0;j<4;j++)[x,z]=nav.project(x+velocity[0]*dt*.25,z+velocity[1]*dt*.25);
         const distance=hypot(x-oldX,z-oldZ);
-        phase+=distance*3.74;stride+=distance;
-        if(stride>=(crouch?.48:speed>2.25?.91:.73)){
-          stride=0;
-          const wet=plan.level===0||plan.level===1&&(hypot(x,z)<4.1||sin(.94*x+z)*cos(.62*z)>.31);
-          game.step(wet,speed>2.25);
-        }
+        walking=distance>.0006;
+        // A foot lands at each half-cycle, with the fractional distance
+        // carried through frame drops and changes of gait. No steps at a wall.
+        const length=crouch?.48:speed>2.25?.91:.73;
+        const advanceBy=distance/length;
+        phase+=PI*advanceBy;stride+=advanceBy;
+        if(stride>=1){stride-=1;game.step(x,z,yaw,speed,crouch)}
       }
       height+=((crouch?.91:1.56)-height)*blend;
       look*=1-blend;sway+=(Math.min(1.18,speed*.52)-sway)*blend;
       const moving=!!(speed>.04||drag||spin||tilt||Math.abs(look)>.0008||Math.abs(height-(crouch?.91:1.56))>.01);
-      game.update(x,z,yaw);
+      game.update(x,z,yaw,walking);
       hud.classList.toggle('tips',now<helpUntil);
       if(moving)hud.classList.add('walking');else if(!locked())hud.classList.remove('walking');
       let bob=sin(phase)*sway,resp=gpu?.004*sin(t*1.49):0;
