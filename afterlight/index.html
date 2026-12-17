@@ -4040,8 +4040,7 @@ void main(){
    float flame=.94+.105*sin(clock*9.3+P.x*49.)+.043*sin(clock*16.+P.x*3.);
    emission=albedo*vec3(9.,6.,3.)*(.4+2.3*core)*flame;
    if(storey==0&&P.y>.95){
-     float tip=smoothstep(1.11,1.51,P.y+.054*sin(clock*11.+P.x*26.));
-     emission=vec3(5.7,1.5,.102)*(.47+core)*flame*(1.-.66*tip)+vec3(2.1,1.78,.7)*(1.-tip);
+     emission=vec3(2.96,.239,.018)*(.26+core)*flame;
    }
    albedo*=.04;
  }
@@ -4282,6 +4281,50 @@ void main(){
   frag=vec4(1.,.72,.35,energy*exp(-14.*dot(r,r)));
 }`;
 
+// Integrate a small, rising emissive volume over each bed of coals. Camera
+// and reflected camera sample the same world-space density, also from above.
+const fireVertex=glHeader+`
+uniform vec3 flames[32];
+flat out vec3 source;
+out vec3 offset;
+void main(){
+ source=flames[gl_InstanceID];
+ vec2 uv=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;
+ offset=.47*(R*uv.x+U*uv.y);
+ vec3 p=source+offset-eye;float d=dot(p,F);
+ gl_Position=vec4(vec2(dot(p,R),dot(p,U))/plane,1.0006*d-.060018,d);
+}`;
+const fireFrag=glHeader+`
+flat in vec3 source;
+in vec3 offset;
+out vec4 frag;
+void main(){
+ vec3 v=normalize(source+offset-eye);
+ vec3 axis=offset-v*dot(v,offset);
+ if(dot(axis,axis)>.154)discard;
+ float t=mod(clock,160.);
+ vec2 seed=source.xz*.114;
+ float phase=dot(source.xz,vec2(3.71,5.08));
+ float j=rand(gl_FragCoord.xy);
+ vec3 e=vec3(0.);
+ for(int i=0;i<14;i++){
+   vec3 p=axis+v*((float(i)+j-7.)*.046);
+   float y=(p.y+.251)*1.55;
+   if(y<0.||y>1.)continue;
+   float rising=p.y-t*.54;
+   vec2 curl=textureLod(noiseMap,vec2(p.x+.42*p.z,rising*.46)*.91+seed,1.).rg-.5;
+   vec2 q=p.xz+.076*curl+.03*y*vec2(sin(4.1*t+phase-5.*y),cos(3.7*t-7.*y));
+   float r=length(q);
+   float billow=textureLod(noiseMap,vec2(q.y+.27*q.x,rising*.61)*1.16+seed+curl*.04,1.).r-.5;
+   float detail=textureLod(noiseMap,q*2.5+vec2(-.16,.32)*rising+curl*.29,1.).r;
+   float core=.613-2.43*r-.564*y+.85*billow+.72*curl.x+.36*(detail-.5);
+   float heat=smoothstep(.032,.62,core);
+   float density=smoothstep(-.019,.124,core)*smoothstep(.0,.07,y)*(1.-smoothstep(.62,1.,y));
+   e+=density*(1.-smoothstep(.198,.283,r))*mix(vec3(.184,.008,.0003),vec3(1.2,.424,.073),heat*heat);
+ }
+ frag=vec4(e,1.);
+}`;
+
 </script>
 <script>
 function hardware(canvas,gl,mesh,cache,tablet,flames,level=1){
@@ -4321,6 +4364,7 @@ function hardware(canvas,gl,mesh,cache,tablet,flames,level=1){
   const surfaceP=program(glVertex,materialFrag),mirrorP=program(glVertex,materialFrag.replace('#version 300 es','#version 300 es\n#define MIRROR'));
   const skyP=program(fullVertex,skyFrag),fogP=program(fullVertex,fogFrag),finishP=program(fullVertex,postFrag);
   const dustP=program(dustVertex,dustFrag);
+  const fireP=level===0?program(fireVertex,fireFrag):null;
   const vao=gl.createVertexArray();gl.bindVertexArray(vao);
   // Pack normals, colours and material IDs to reduce vertex bandwidth on mobile.
   const count=mesh.length/10;
@@ -4331,6 +4375,9 @@ function hardware(canvas,gl,mesh,cache,tablet,flames,level=1){
     const compact=new ArrayBuffer(count*20), f=new Float32Array(compact),b=new Uint8Array(compact);
     const bins=new Map();
     for(let i=0;i<mesh.length;i+=30){
+      // The software fallback uses triangulated flames. For the hardware
+      // path only the glowing coals and the floor fissures need geometry.
+      if(level===0&&mesh[i+9]===9&&mesh[i+1]>1&&Math.abs(mesh[i+6]-234/255)>.001)continue;
       let key=0;
       for(let k=0;k<3;k++)key=key*128+Math.floor((mesh[i+k]+mesh[i+k+10]+mesh[i+k+20])/15);
       if(mesh[i+9]===11||mesh[i+9]===12||mesh[i+9]===13)key+=8388608;
@@ -4453,7 +4500,11 @@ function hardware(canvas,gl,mesh,cache,tablet,flames,level=1){
       gl.activeTexture(G.TEXTURE0+unit);gl.bindTexture(key==='cube'?G.TEXTURE_3D:key.endsWith('Env')?G.TEXTURE_CUBE_MAP:G.TEXTURE_2D,tex);gl.uniform1i(loc[key],unit++);
     }
     if(geometry)gl.enable(G.DEPTH_TEST);else gl.disable(G.DEPTH_TEST);
-    if(prog===dustP){
+    if(prog===fireP){
+      gl.enable(G.BLEND);gl.blendFunc(G.ONE,G.ONE);gl.depthMask(false);
+      gl.drawArraysInstanced(G.TRIANGLE_STRIP,0,4,flames.length);
+      gl.depthMask(true);gl.disable(G.BLEND);
+    }else if(prog===dustP){
       gl.enable(G.BLEND);gl.blendFunc(G.SRC_ALPHA,G.ONE);gl.depthMask(false);
       gl.drawArrays(G.POINTS,0,tablet?6000:13000);
       gl.depthMask(true);gl.disable(G.BLEND);
@@ -4492,6 +4543,7 @@ function hardware(canvas,gl,mesh,cache,tablet,flames,level=1){
   gl.disable(G.POLYGON_OFFSET_FILL);
   function world(t,program,inputs){
     begin(t);draw(skyP,t);draw(program,t,{shadow,detailShadow:detail.depth,...inputs},true);
+    if(fireP)draw(fireP,t,{},true);
     if(program===surfaceP)draw(dustP,t,{shadow},true);
     gl.bindTexture(G.TEXTURE_2D,t.color);gl.generateMipmap(G.TEXTURE_2D);
   }
